@@ -11,7 +11,8 @@ export default function App(): JSX.Element {
   const s = useStore()
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
-  const [stderrModal, setStderrModal] = useState<string | null>(null)
+  const [lastStderr, setLastStderr] = useState<string | null>(null)
+  const [stderrModalOpen, setStderrModalOpen] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
@@ -31,7 +32,13 @@ export default function App(): JSX.Element {
   useEffect(() => {
     if (s.serverStatus.state === 'error') {
       setErrorBanner(s.serverStatus.message)
-      if (s.serverStatus.stderrTail) setStderrModal(s.serverStatus.stderrTail)
+      if (s.serverStatus.stderrTail) {
+        setLastStderr(s.serverStatus.stderrTail)
+        setStderrModalOpen(true)
+      } else {
+        setLastStderr('(no output captured from llama-server)')
+        setStderrModalOpen(true)
+      }
     } else if (s.serverStatus.state === 'running') {
       setErrorBanner(null)
     }
@@ -96,7 +103,7 @@ export default function App(): JSX.Element {
 
   async function handleStartServer(): Promise<void> {
     setErrorBanner(null)
-    setStderrModal(null)
+    setStderrModalOpen(false)
     try {
       await s.startServer()
     } catch (err) {
@@ -128,11 +135,11 @@ export default function App(): JSX.Element {
       {errorBanner && (
         <div className="bg-red-900/40 border-b border-red-700 text-red-200 text-sm px-3 py-1 flex items-center justify-between">
           <span>{errorBanner}</span>
-          {stderrModal && (
+          {lastStderr && (
             <button
               type="button"
               className="text-xs underline"
-              onClick={() => setStderrModal(stderrModal)}
+              onClick={() => setStderrModalOpen(true)}
             >
               View log
             </button>
@@ -183,17 +190,17 @@ export default function App(): JSX.Element {
         />
       )}
 
-      {stderrModal && (
+      {stderrModalOpen && lastStderr && (
         <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center">
           <div className="w-[680px] bg-neutral-900 border border-neutral-700 rounded p-4 space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold text-sm">Server log (stderr tail)</h2>
-              <button type="button" className="text-xs px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700" onClick={() => setStderrModal(null)}>
+              <button type="button" className="text-xs px-2 py-0.5 rounded bg-neutral-800 hover:bg-neutral-700" onClick={() => setStderrModalOpen(false)}>
                 Close
               </button>
             </div>
             <pre className="text-xs whitespace-pre-wrap max-h-[60vh] overflow-y-auto bg-neutral-950 p-2 rounded">
-              {stderrModal}
+              {lastStderr}
             </pre>
           </div>
         </div>

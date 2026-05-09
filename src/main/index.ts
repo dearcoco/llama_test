@@ -35,14 +35,22 @@ function createWindow(): BrowserWindow {
 
 const settings = new SettingsStore()
 const serverManager = new ServerManager({
-  spawn: (cmd, args, opts) => spawn(cmd, args, opts ?? {}),
+  spawn: (cmd, args, opts) => {
+    const child = spawn(cmd, args, opts ?? {})
+    // Mirror child output to the main-process console so the dev terminal
+    // shows llama-server logs alongside Electron's own messages.
+    child.stdout?.on('data', (b: Buffer) => process.stdout.write(`[llama] ${b}`))
+    child.stderr?.on('data', (b: Buffer) => process.stderr.write(`[llama] ${b}`))
+    return child
+  },
   fetch: (input, init) => fetch(input as string, init),
   probePort,
   treeKill: ((pid, sig, cb) => treeKill(pid, sig, cb)) as (
     pid: number,
     signal?: string,
     cb?: (err?: Error) => void
-  ) => void
+  ) => void,
+  healthTimeoutMs: 120_000
 })
 const metrics = new MetricsCollector({
   pidusage: async (pid) => {
