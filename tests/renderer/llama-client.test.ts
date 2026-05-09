@@ -13,11 +13,12 @@ function makeStreamResponse(chunks: string[]): Response {
 }
 
 describe('llamaComplete', () => {
-  it('yields tokens parsed from SSE data frames', async () => {
+  it('yields tokens parsed from OpenAI-format SSE data frames', async () => {
     const chunks = [
-      'data: {"content":"Hel"}\n\n',
-      'data: {"content":"lo"}\n\n',
-      'data: {"content":" world","stop":true}\n\n'
+      'data: {"choices":[{"delta":{"content":"Hel"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n',
+      'data: {"choices":[{"delta":{"content":" world"},"finish_reason":"stop"}]}\n\n',
+      'data: [DONE]\n\n'
     ]
     const fetchFn = vi.fn().mockResolvedValue(makeStreamResponse(chunks))
 
@@ -25,7 +26,7 @@ describe('llamaComplete', () => {
     let done = false
     for await (const evt of llamaComplete({
       port: 8080,
-      body: { prompt: 'hi' },
+      body: { messages: [{ role: 'user', content: 'hi' }] },
       fetchFn
     })) {
       if (evt.kind === 'token') out.push(evt.text)
@@ -33,17 +34,26 @@ describe('llamaComplete', () => {
     }
     expect(out.join('')).toBe('Hello world')
     expect(done).toBe(true)
+    // Verify the client posts to the chat completions endpoint
+    expect(fetchFn).toHaveBeenCalledWith(
+      'http://127.0.0.1:8080/v1/chat/completions',
+      expect.objectContaining({ method: 'POST' })
+    )
   })
 
   it('handles a frame that spans read boundaries', async () => {
     const chunks = [
-      'data: {"content":"par',
-      'tial"}\n\ndata: {"content":"!","stop":true}\n\n'
+      'data: {"choices":[{"delta":{"content":"par',
+      'tial"}}]}\n\ndata: {"choices":[{"delta":{"content":"!"},"finish_reason":"stop"}]}\n\n'
     ]
     const fetchFn = vi.fn().mockResolvedValue(makeStreamResponse(chunks))
 
     const out: string[] = []
-    for await (const evt of llamaComplete({ port: 8080, body: { prompt: 'x' }, fetchFn })) {
+    for await (const evt of llamaComplete({
+      port: 8080,
+      body: { messages: [{ role: 'user', content: 'x' }] },
+      fetchFn
+    })) {
       if (evt.kind === 'token') out.push(evt.text)
     }
     expect(out.join('')).toBe('partial!')
@@ -61,7 +71,12 @@ describe('llamaComplete', () => {
       return Promise.resolve(new Response(stream, { status: 200 }))
     })
 
-    const iter = llamaComplete({ port: 8080, body: { prompt: 'x' }, fetchFn, signal: ctrl.signal })
+    const iter = llamaComplete({
+      port: 8080,
+      body: { messages: [{ role: 'user', content: 'x' }] },
+      fetchFn,
+      signal: ctrl.signal
+    })
     queueMicrotask(() => ctrl.abort())
     const events: string[] = []
     try {
@@ -73,9 +88,30 @@ describe('llamaComplete', () => {
 
   it('surfaces a non-2xx response as a thrown error', async () => {
     const fetchFn = vi.fn().mockResolvedValue(new Response('boom', { status: 500 }))
-    const iter = llamaComplete({ port: 8080, body: { prompt: 'x' }, fetchFn })
+    const iter = llamaComplete({
+      port: 8080,
+      body: { messages: [{ role: 'user', content: 'x' }] },
+      fetchFn
+    })
     await expect(async () => {
       for await (const _ of iter) void _
     }).rejects.toThrow(/500/)
+  })
+
+  it('treats the [DONE] sentinel as a stop signal even without finish_reason', async () => {
+    const chunks = [
+      'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n',
+      'data: [DONE]\n\n'
+    ]
+    const fetchFn = vi.fn().mockResolvedValue(makeStreamResponse(chunks))
+    const events: string[] = []
+    for await (const evt of llamaComplete({
+      port: 8080,
+      body: { messages: [{ role: 'user', content: 'x' }] },
+      fetchFn
+    })) {
+      events.push(evt.kind)
+    }
+    expect(events).toEqual(['token', 'done'])
   })
 })

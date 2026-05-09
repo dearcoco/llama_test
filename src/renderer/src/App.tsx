@@ -65,14 +65,19 @@ export default function App(): JSX.Element {
     abortRef.current = new AbortController()
     s.beginStream()
     try {
+      const messages: Array<{ role: 'system' | 'user'; content: string }> = []
+      if (s.systemPrompt.trim()) messages.push({ role: 'system', content: s.systemPrompt })
+      messages.push({ role: 'user', content: s.prompt })
+
       for await (const evt of llamaComplete({
         port,
         signal: abortRef.current.signal,
         body: {
-          prompt: composePrompt(s.systemPrompt, s.prompt),
+          messages,
           temperature: s.sampling.temp,
           top_p: s.sampling.topP,
-          n_predict: s.sampling.maxTokens,
+          max_tokens: s.sampling.maxTokens,
+          // llama-server accepts these as extras even on the chat endpoint
           top_k: s.sampling.topK,
           min_p: s.sampling.minP,
           repeat_penalty: s.sampling.repeatPenalty,
@@ -209,7 +214,3 @@ export default function App(): JSX.Element {
   )
 }
 
-function composePrompt(systemPrompt: string, userPrompt: string): string {
-  if (!systemPrompt.trim()) return userPrompt
-  return `${systemPrompt}\n\n${userPrompt}`
-}
